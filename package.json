@@ -1,0 +1,12 @@
+{
+  "name": "lumina-studio-android",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node .aistudio-preview.mjs",
+    "build": "node --check .aistudio-preview.mjs",
+    "start": "node .aistudio-preview.mjs",
+    "lint": "node --check .aistudio-preview.mjs"
+  }
+}

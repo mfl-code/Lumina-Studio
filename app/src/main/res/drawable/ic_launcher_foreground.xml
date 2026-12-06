@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer soft studio halo ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,24A24,24 0,1 1,53.99 24Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#4DF5A623" />
+    <!-- Bulb glass dome -->
+    <path
+        android:fillColor="#F5A623"
+        android:pathData="M54,30C42.95,30 34,38.95 34,50C34,57.15 37.75,63.42 43.4,66.96C44.75,67.81 45.6,69.26 45.6,70.85V72.5C45.6,73.88 46.72,75 48.1,75H59.9C61.28,75 62.4,73.88 62.4,72.5V70.85C62.4,69.26 63.25,67.81 64.6,66.96C70.25,63.42 74,57.15 74,50C74,38.95 65.05,30 54,30Z" />
+    <!-- Inner luminous filament core -->
+    <path
+        android:fillColor="#FFF7E6"
+        android:pathData="M54,38C47.37,38 42,43.37 42,50C42,54.6 44.58,58.59 48.38,60.6L54,64L59.62,60.6C63.42,58.59 66,54.6 66,50C66,43.37 60.63,38 54,38Z" />
+    <!-- Base cap -->
+    <path
+        android:fillColor="#94A0B8"
+        android:pathData="M48,77.5H60C61.1,77.5 62,78.4 62,79.5C62,80.6 61.1,81.5 60,81.5H48C46.9,81.5 46,80.6 46,79.5C46,78.4 46.9,77.5 48,77.5Z" />
+    <path
+        android:fillColor="#636E83"
+        android:pathData="M50,83.5H58C59.1,83.5 60,84.4 60,85.5C60,86.6 59.1,87.5 58,87.5H50C48.9,87.5 48,86.6 48,85.5C48,84.4 48.9,83.5 50,83.5Z" />
+</vector>

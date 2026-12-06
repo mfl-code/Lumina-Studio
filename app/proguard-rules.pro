@@ -1,0 +1,5 @@
+-keep class chip.devicecontroller.** { *; }
+-keep class chip.platform.** { *; }
+-keep class com.luminastudio.matter.data.local.** { *; }
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**

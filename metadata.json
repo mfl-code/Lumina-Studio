@@ -1,0 +1,6 @@
+{
+  "name": "Lumina Studio",
+  "description": "Private native Android Kotlin smart bulb controller using standalone Matter over Wi-Fi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
