@@ -12,34 +12,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.luminastudio.matter.ui.theme.LuminaIcons
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,9 +54,10 @@ import com.luminastudio.matter.domain.model.ColorPreset
 import com.luminastudio.matter.domain.model.CommissionedBulb
 import com.luminastudio.matter.domain.model.LightMode
 import com.luminastudio.matter.domain.util.ColorMath
+import com.luminastudio.matter.ui.components.LightDialControls
 import com.luminastudio.matter.ui.theme.LuminaColors
+import com.luminastudio.matter.ui.theme.LuminaIcons
 import com.luminastudio.matter.ui.theme.MonoTabularReadout
-import kotlin.math.roundToInt
 
 @Composable
 fun PresetsScreen(
@@ -62,7 +69,9 @@ fun PresetsScreen(
     onDeletePreset: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var editingPreset by remember { mutableStateOf<ColorPreset?>(null) }
+    var isCreatingNew by remember { mutableStateOf(false) }
+    var presetPendingDelete by remember { mutableStateOf<ColorPreset?>(null) }
 
     Column(
         modifier = modifier
@@ -91,7 +100,18 @@ fun PresetsScreen(
             }
 
             Button(
-                onClick = { showCreateDialog = true },
+                onClick = {
+                    isCreatingNew = true
+                    editingPreset = ColorPreset(
+                        name = "",
+                        mode = selectedBulb?.mode ?: LightMode.RGB,
+                        hue = selectedBulb?.hue ?: 24,
+                        saturation = selectedBulb?.saturation ?: 210,
+                        kelvin = selectedBulb?.kelvin ?: 3000,
+                        brightness = selectedBulb?.brightness ?: 75,
+                        isBuiltIn = false
+                    )
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LuminaColors.StudioAmber,
                     contentColor = LuminaColors.ObsidianCanvas
@@ -131,20 +151,54 @@ fun PresetsScreen(
                         hasSelectedBulb = selectedBulb != null,
                         onApplySelected = { onApplyToSelected(preset) },
                         onApplyAll = { onApplyToAll(preset) },
-                        onDelete = { onDeletePreset(preset.id) }
+                        onEdit = {
+                            isCreatingNew = false
+                            editingPreset = preset
+                        },
+                        onDelete = { presetPendingDelete = preset }
                     )
                 }
             }
         }
     }
 
-    if (showCreateDialog) {
-        CreateCustomPresetDialog(
-            seedBulb = selectedBulb,
-            onDismiss = { showCreateDialog = false },
-            onSave = { preset ->
-                onSavePreset(preset)
-                showCreateDialog = false
+    editingPreset?.let { draft ->
+        PresetEditorSheet(
+            initial = draft,
+            isNew = isCreatingNew,
+            onDismiss = { editingPreset = null },
+            onSave = { saved ->
+                onSavePreset(saved)
+                editingPreset = null
+            }
+        )
+    }
+
+    presetPendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { presetPendingDelete = null },
+            title = { Text("Delete Preset") },
+            text = {
+                Text("Remove \"${target.name}\" from your color presets?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePreset(target.id)
+                        presetPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LuminaColors.StatusOffline,
+                        contentColor = LuminaColors.InkPrimary
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { presetPendingDelete = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -156,6 +210,7 @@ private fun PresetCard(
     hasSelectedBulb: Boolean,
     onApplySelected: () -> Unit,
     onApplyAll: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val swatch = ColorMath.resolveDisplayColor(
@@ -191,11 +246,23 @@ private fun PresetCard(
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(swatch)
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
             )
-            if (!preset.isBuiltIn) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = LuminaIcons.Edit,
+                        contentDescription = "Edit preset ${preset.name}",
+                        tint = LuminaColors.InkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = LuminaIcons.DeleteOutline,
@@ -254,139 +321,171 @@ private fun PresetCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateCustomPresetDialog(
-    seedBulb: CommissionedBulb?,
+private fun PresetEditorSheet(
+    initial: ColorPreset,
+    isNew: Boolean,
     onDismiss: () -> Unit,
     onSave: (ColorPreset) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(seedBulb?.mode ?: LightMode.RGB) }
-    var hue by remember { mutableIntStateOf(seedBulb?.hue ?: 24) }
-    var sat by remember { mutableIntStateOf(seedBulb?.saturation ?: 210) }
-    var kelvin by remember { mutableIntStateOf(seedBulb?.kelvin ?: 3000) }
-    var brightness by remember { mutableIntStateOf(seedBulb?.brightness ?: 75) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val previewColor = ColorMath.resolveDisplayColor(mode, hue, sat, kelvin, brightness, true)
+    var name by rememberSaveable(initial.id) { mutableStateOf(initial.name) }
+    var mode by rememberSaveable(initial.id) { mutableStateOf(initial.mode) }
+    var hue by rememberSaveable(initial.id) { mutableIntStateOf(initial.hue) }
+    var sat by rememberSaveable(initial.id) { mutableIntStateOf(initial.saturation) }
+    var kelvin by rememberSaveable(initial.id) { mutableIntStateOf(initial.kelvin) }
+    var brightness by rememberSaveable(initial.id) { mutableIntStateOf(initial.brightness) }
 
-    AlertDialog(
+    val previewColor = ColorMath.resolveDisplayColor(
+        mode = mode,
+        hue = hue,
+        saturation = sat,
+        kelvin = kelvin,
+        brightness = brightness,
+        isOn = true
+    )
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Create Custom Preset") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        sheetState = sheetState,
+        containerColor = LuminaColors.StudioSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
                             .background(previewColor)
+                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                     )
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Preset name") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { mode = LightMode.RGB },
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    Column {
                         Text(
-                            text = "RGB Color",
-                            color = if (mode == LightMode.RGB) LuminaColors.StudioAmber else LuminaColors.InkSecondary
+                            text = if (isNew) "New Color Preset" else "Edit Preset",
+                            color = LuminaColors.InkPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
-                    }
-                    OutlinedButton(
-                        onClick = { mode = LightMode.KELVIN },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "Kelvin White",
-                            color = if (mode == LightMode.KELVIN) LuminaColors.StudioAmber else LuminaColors.InkSecondary
-                        )
-                    }
-                }
-
-                if (mode == LightMode.RGB) {
-                    Text(
-                        text = "Hue (${ColorMath.matterHueToDegrees(hue).roundToInt()}°)",
-                        fontSize = 12.sp,
-                        color = LuminaColors.InkSecondary
-                    )
-                    Slider(
-                        value = hue.toFloat(),
-                        onValueChange = { hue = it.roundToInt().coerceIn(0, 254) },
-                        valueRange = 0f..254f
-                    )
-                    Text(
-                        text = "Saturation (${((sat / 254f) * 100f).roundToInt()}%)",
-                        fontSize = 12.sp,
-                        color = LuminaColors.InkSecondary
-                    )
-                    Slider(
-                        value = sat.toFloat(),
-                        onValueChange = { sat = it.roundToInt().coerceIn(0, 254) },
-                        valueRange = 0f..254f
-                    )
-                } else {
-                    Text(
-                        text = "Color Temperature (${kelvin}K)",
-                        fontSize = 12.sp,
-                        color = LuminaColors.InkSecondary
-                    )
-                    Slider(
-                        value = kelvin.toFloat(),
-                        onValueChange = {
-                            kelvin = ((it / 50f).roundToInt() * 50)
-                                .coerceIn(ColorMath.MIN_KELVIN, ColorMath.MAX_KELVIN)
-                        },
-                        valueRange = ColorMath.MIN_KELVIN.toFloat()..ColorMath.MAX_KELVIN.toFloat()
-                    )
-                }
-
-                Text(
-                    text = "Brightness ($brightness%)",
-                    fontSize = 12.sp,
-                    color = LuminaColors.InkSecondary
-                )
-                Slider(
-                    value = brightness.toFloat(),
-                    onValueChange = { brightness = it.roundToInt().coerceIn(1, 100) },
-                    valueRange = 1f..100f
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onSave(
-                            ColorPreset(
-                                name = name.trim(),
-                                mode = mode,
-                                hue = hue,
-                                saturation = sat,
-                                kelvin = kelvin,
-                                brightness = brightness,
-                                isBuiltIn = false
+                        val modeLabel = when (mode) {
+                            LightMode.RGB -> ColorMath.toHexString(
+                                ColorMath.hsvToColor(
+                                    ColorMath.matterHueToDegrees(hue),
+                                    ColorMath.matterSaturationToFloat(sat)
+                                )
                             )
+                            LightMode.KELVIN -> "${kelvin}K"
+                        }
+                        Text(
+                            text = "$modeLabel · $brightness%",
+                            style = MonoTabularReadout.copy(fontSize = 12.sp, color = LuminaColors.InkSecondary)
                         )
                     }
-                },
-                enabled = name.isNotBlank()
-            ) {
-                Text("Save Preset")
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                    Icon(LuminaIcons.Close, contentDescription = "Close", tint = LuminaColors.InkSecondary)
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Preset name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(LuminaColors.ElevatedSurface.copy(alpha = 0.45f))
+                    .border(1.dp, LuminaColors.HairlineBorder, RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                LightDialControls(
+                    mode = mode,
+                    hue = hue,
+                    saturation = sat,
+                    kelvin = kelvin,
+                    brightness = brightness,
+                    isOn = true,
+                    onModeChange = { mode = it },
+                    onHueSatChange = { h, s, _ ->
+                        mode = LightMode.RGB
+                        hue = h
+                        sat = s
+                    },
+                    onKelvinChange = { k, _ ->
+                        mode = LightMode.KELVIN
+                        kelvin = k
+                    },
+                    onBrightnessChange = { b, _ ->
+                        brightness = b
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text("Cancel", color = LuminaColors.InkPrimary)
+                }
+                Button(
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            onSave(
+                                initial.copy(
+                                    name = name.trim(),
+                                    mode = mode,
+                                    hue = hue,
+                                    saturation = sat,
+                                    kelvin = kelvin,
+                                    brightness = brightness
+                                )
+                            )
+                        }
+                    },
+                    enabled = name.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LuminaColors.StudioAmber,
+                        contentColor = LuminaColors.ObsidianCanvas
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text(if (isNew) "Save Preset" else "Update Preset", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
-    )
+    }
 }
