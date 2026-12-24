@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -34,6 +36,10 @@ fun ColorWheelCanvas(
     onColorChange: (hue: Int, saturation: Int, commitFinal: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val currentHue by rememberUpdatedState(hue)
+    val currentSaturation by rememberUpdatedState(saturation)
+    val currentOnColorChange by rememberUpdatedState(onColorChange)
+
     val hueDeg = ColorMath.matterHueToDegrees(hue)
     val satFloat = ColorMath.matterSaturationToFloat(saturation)
     val selectedColor = ColorMath.hsvToColor(hueDeg, satFloat, 1f)
@@ -54,12 +60,12 @@ fun ColorWheelCanvas(
                             width = size.width.toFloat(),
                             height = size.height.toFloat()
                         )
-                        onColorChange(h, s, true)
+                        currentOnColorChange(h, s, true)
                     }
                 }
                 .pointerInput(Unit) {
-                    var lastHue = hue
-                    var lastSat = saturation
+                    var lastHue = currentHue
+                    var lastSat = currentSaturation
                     detectDragGestures(
                         onDragStart = { offset ->
                             val (h, s) = offsetToMatterHueSat(
@@ -69,7 +75,7 @@ fun ColorWheelCanvas(
                             )
                             lastHue = h
                             lastSat = s
-                            onColorChange(h, s, false)
+                            currentOnColorChange(h, s, false)
                         },
                         onDrag = { change, _ ->
                             change.consume()
@@ -80,10 +86,13 @@ fun ColorWheelCanvas(
                             )
                             lastHue = h
                             lastSat = s
-                            onColorChange(h, s, false)
+                            currentOnColorChange(h, s, false)
                         },
                         onDragEnd = {
-                            onColorChange(lastHue, lastSat, true)
+                            currentOnColorChange(lastHue, lastSat, true)
+                        },
+                        onDragCancel = {
+                            currentOnColorChange(lastHue, lastSat, true)
                         }
                     )
                 }

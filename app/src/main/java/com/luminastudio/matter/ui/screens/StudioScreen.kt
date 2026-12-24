@@ -265,7 +265,13 @@ private fun ActiveBulbDialPanel(
                         )
                         LightMode.KELVIN -> "${bulb.kelvin}K"
                     }
-                    val transportLabel = if (bulb.isSimulated) "Local Demo" else "Matter Wi-Fi"
+                    val transportLabel = if (!bulb.isReachable) {
+                        "Unreachable"
+                    } else if (bulb.isSimulated) {
+                        "Local Demo"
+                    } else {
+                        "Matter Wi-Fi"
+                    }
                     Text(
                         text = "${if (bulb.isOn) "On" else "Off"} · $modeText · ${bulb.brightness}% · $transportLabel",
                         color = LuminaColors.InkSecondary,

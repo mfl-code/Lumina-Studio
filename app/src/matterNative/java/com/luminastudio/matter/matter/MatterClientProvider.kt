@@ -31,6 +31,7 @@ import chip.platform.PreferencesKeyValueStoreManager
 import com.luminastudio.matter.domain.model.LightMode
 import com.luminastudio.matter.domain.model.MatterSetupPayload
 import com.luminastudio.matter.domain.util.ColorMath
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -58,6 +59,7 @@ class ChipMatterFabricClient(private val context: Context) : MatterFabricClient 
 
     private val initMutex = Mutex()
     private val commissionMutex = Mutex()
+    private val connectMutex = Mutex()
     private var chipPlatform: AndroidChipPlatform? = null
     private var deviceController: ChipDeviceController? = null
     private val bleManager by lazy { AndroidBleManager(context) }
@@ -723,34 +725,65 @@ class ChipMatterFabricClient(private val context: Context) : MatterFabricClient 
     private suspend fun <T> withConnectedDevicePointer(
         nodeId: Long,
         block: suspend (Long) -> T
-    ): Result<T> = runCatching {
-        val controller = deviceController ?: throw MatterErrorException(
-            "ERR_MATTER_NOT_INITIALIZED",
-            "Matter fabric controller is not initialized."
+    ): Result<T> {
+        val controller = deviceController ?: return Result.failure(
+            MatterErrorException(
+                "ERR_MATTER_NOT_INITIALIZED",
+                "Matter fabric controller is not initialized."
+            )
         )
-        val devicePtr = suspendCancellableCoroutine<Long> { cont ->
-            controller.getConnectedDevicePointer(
-                nodeId,
-                object : GetConnectedDeviceCallback {
-                    override fun onDeviceConnected(devicePointer: Long) {
-                        if (cont.isActive) cont.resume(devicePointer)
-                    }
 
-                    override fun onConnectionFailure(nodeId: Long, error: Exception) {
-                        if (cont.isActive) {
-                            cont.resumeWithException(
-                                MatterErrorException(
-                                    "ERR_MATTER_CASE_UNREACHABLE",
-                                    "Could not connect to bulb node $nodeId over local Wi-Fi mDNS/IPv6: ${error.message ?: "timeout"}",
-                                    error
-                                )
+        var lastError: Throwable? = null
+        for (attempt in 1..2) {
+            try {
+                val devicePtr = connectMutex.withLock {
+                    withTimeout(10_000L) {
+                        suspendCancellableCoroutine<Long> { cont ->
+                            controller.getConnectedDevicePointer(
+                                nodeId,
+                                object : GetConnectedDeviceCallback {
+                                    override fun onDeviceConnected(devicePointer: Long) {
+                                        if (cont.isActive) cont.resume(devicePointer)
+                                    }
+
+                                    override fun onConnectionFailure(nodeId: Long, error: Exception) {
+                                        if (cont.isActive) {
+                                            cont.resumeWithException(
+                                                MatterErrorException(
+                                                    "ERR_MATTER_CASE_UNREACHABLE",
+                                                    "Could not connect to bulb node $nodeId over local Wi-Fi mDNS/IPv6: ${error.message ?: "timeout"}",
+                                                    error
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
                 }
-            )
+                return Result.success(withTimeout(8_000L) { block(devicePtr) })
+            } catch (timeout: TimeoutCancellationException) {
+                lastError = MatterErrorException(
+                    "ERR_MATTER_CASE_TIMEOUT",
+                    "Connection to bulb node $nodeId timed out over local Wi-Fi.",
+                    timeout
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                lastError = err
+            }
+            if (attempt < 2) {
+                delay(350L)
+            }
         }
-        block(devicePtr)
+        return Result.failure(
+            lastError ?: MatterErrorException(
+                "ERR_MATTER_CASE_UNREACHABLE",
+                "Could not connect to bulb node $nodeId over local Wi-Fi."
+            )
+        )
     }
 
     private fun defaultClusterCallback(

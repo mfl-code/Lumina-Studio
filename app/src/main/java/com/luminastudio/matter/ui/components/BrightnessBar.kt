@@ -20,6 +20,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +46,8 @@ fun BrightnessBar(
     modifier: Modifier = Modifier
 ) {
     val clamped = brightness.coerceIn(1, 100)
+    val currentBrightness by rememberUpdatedState(clamped)
+    val currentOnBrightnessChange by rememberUpdatedState(onBrightnessChange)
 
     Column(
         modifier = modifier
@@ -106,18 +110,18 @@ fun BrightnessBar(
                                 val pct = ((offset.x / size.width.toFloat()) * 100f)
                                     .roundToInt()
                                     .coerceIn(1, 100)
-                                onBrightnessChange(pct, true)
+                                currentOnBrightnessChange(pct, true)
                             }
                         }
                         .pointerInput(Unit) {
-                            var lastPct = clamped
+                            var lastPct = currentBrightness
                             detectDragGestures(
                                 onDragStart = { offset ->
                                     val pct = ((offset.x / size.width.toFloat()) * 100f)
                                         .roundToInt()
                                         .coerceIn(1, 100)
                                     lastPct = pct
-                                    onBrightnessChange(pct, false)
+                                    currentOnBrightnessChange(pct, false)
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
@@ -125,10 +129,13 @@ fun BrightnessBar(
                                         .roundToInt()
                                         .coerceIn(1, 100)
                                     lastPct = pct
-                                    onBrightnessChange(pct, false)
+                                    currentOnBrightnessChange(pct, false)
                                 },
                                 onDragEnd = {
-                                    onBrightnessChange(lastPct, true)
+                                    currentOnBrightnessChange(lastPct, true)
+                                },
+                                onDragCancel = {
+                                    currentOnBrightnessChange(lastPct, true)
                                 }
                             )
                         }

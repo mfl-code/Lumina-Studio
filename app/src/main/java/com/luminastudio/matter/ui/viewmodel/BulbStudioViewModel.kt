@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -73,6 +74,9 @@ class BulbStudioViewModel(
     private var bleScanJob: Job? = null
     private var mdnsScanJob: Job? = null
     private var pendingMatterJob: Job? = null
+    private var warmUpJob: Job? = null
+    private var lastWarmUpNodeId: Long? = null
+    private var lastWarmUpMs: Long = 0L
     private var lastMatterSendMs: Long = 0L
 
     val uiState: StateFlow<StudioUiState> = combine(
@@ -136,11 +140,40 @@ class BulbStudioViewModel(
 
     init {
         startMdnsDiscovery()
+        viewModelScope.launch {
+            val loadedBulbs = repository.bulbs.first { it.isNotEmpty() }
+            val initial = selectedNodeIdFlow.value?.let { id -> loadedBulbs.firstOrNull { it.nodeId == id } }
+                ?: loadedBulbs.firstOrNull()
+            if (initial != null && !initial.isSimulated) {
+                warmUpBulb(initial.nodeId, force = false)
+            }
+        }
     }
 
     fun selectBulb(nodeId: Long) {
         selectedNodeIdFlow.value = nodeId
         repository.setLastSelectedNodeId(nodeId)
+        warmUpBulb(nodeId, force = true)
+    }
+
+    fun warmUpSelectedBulb(force: Boolean = false) {
+        val target = uiState.value.selectedBulb ?: return
+        if (!target.isSimulated) {
+            warmUpBulb(target.nodeId, force = force)
+        }
+    }
+
+    private fun warmUpBulb(nodeId: Long, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && lastWarmUpNodeId == nodeId && now - lastWarmUpMs < 15_000L) {
+            return
+        }
+        lastWarmUpNodeId = nodeId
+        lastWarmUpMs = now
+        warmUpJob?.cancel()
+        warmUpJob = viewModelScope.launch {
+            repository.warmUpBulbConnection(nodeId)
+        }
     }
 
     fun toggleBulbPower(nodeId: Long, targetOn: Boolean) {
@@ -165,7 +198,11 @@ class BulbStudioViewModel(
 
     fun setBulbMode(nodeId: Long, mode: LightMode) {
         viewModelScope.launch {
-            repository.setBulbMode(nodeId, mode)
+            val res = repository.setBulbMode(nodeId, mode)
+            res.exceptionOrNull()?.let { err ->
+                val (code, msg) = err.toErrorCodeAndMessage()
+                showToast("[$code] $msg")
+            }
         }
     }
 
@@ -447,6 +484,7 @@ class BulbStudioViewModel(
     override fun onCleared() {
         bleScanJob?.cancel()
         mdnsScanJob?.cancel()
+        warmUpJob?.cancel()
         super.onCleared()
     }
 

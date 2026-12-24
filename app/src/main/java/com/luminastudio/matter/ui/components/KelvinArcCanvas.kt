@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -45,6 +47,8 @@ fun KelvinArcCanvas(
 ) {
     val activeColor = ColorMath.kelvinToColor(kelvin)
     val clampedKelvin = kelvin.coerceIn(ColorMath.MIN_KELVIN, ColorMath.MAX_KELVIN)
+    val currentKelvin by rememberUpdatedState(clampedKelvin)
+    val currentOnKelvinChange by rememberUpdatedState(onKelvinChange)
     val warmthLabel = when {
         clampedKelvin < 2600 -> "Candlelight"
         clampedKelvin < 3400 -> "Warm White"
@@ -64,25 +68,28 @@ fun KelvinArcCanvas(
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val k = offsetToKelvin(offset, size.width.toFloat(), size.height.toFloat())
-                        onKelvinChange(k, true)
+                        currentOnKelvinChange(k, true)
                     }
                 }
                 .pointerInput(Unit) {
-                    var lastKelvin = clampedKelvin
+                    var lastKelvin = currentKelvin
                     detectDragGestures(
                         onDragStart = { offset ->
                             val k = offsetToKelvin(offset, size.width.toFloat(), size.height.toFloat())
                             lastKelvin = k
-                            onKelvinChange(k, false)
+                            currentOnKelvinChange(k, false)
                         },
                         onDrag = { change, _ ->
                             change.consume()
                             val k = offsetToKelvin(change.position, size.width.toFloat(), size.height.toFloat())
                             lastKelvin = k
-                            onKelvinChange(k, false)
+                            currentOnKelvinChange(k, false)
                         },
                         onDragEnd = {
-                            onKelvinChange(lastKelvin, true)
+                            currentOnKelvinChange(lastKelvin, true)
+                        },
+                        onDragCancel = {
+                            currentOnKelvinChange(lastKelvin, true)
                         }
                     )
                 }

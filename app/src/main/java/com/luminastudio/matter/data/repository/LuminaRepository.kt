@@ -145,12 +145,23 @@ class LuminaRepository(
 
     suspend fun setBulbMode(nodeId: Long, mode: LightMode): Result<Unit> {
         val current = bulbDao.getByNodeId(nodeId)?.toDomain() ?: return Result.success(Unit)
-        bulbDao.upsert(current.copy(mode = mode, isOn = true).toEntity())
+        bulbDao.upsert(current.copy(mode = mode, isOn = true, lastUpdatedEpochMs = System.currentTimeMillis()).toEntity())
         if (current.isSimulated) return Result.success(Unit)
-        return when (mode) {
+        val res = when (mode) {
             LightMode.RGB -> matterClient.setHueAndSaturation(nodeId, current.endpointId, current.hue, current.saturation)
             LightMode.KELVIN -> matterClient.setColorTemperature(nodeId, current.endpointId, current.kelvin)
         }
+        updateReachability(nodeId, res.isSuccess)
+        return res
+    }
+
+    suspend fun warmUpBulbConnection(nodeId: Long): Result<Unit> {
+        val current = bulbDao.getByNodeId(nodeId)?.toDomain() ?: return Result.success(Unit)
+        if (current.isSimulated) return Result.success(Unit)
+        initialize()
+        val res = matterClient.readBulbState(nodeId, current.endpointId)
+        updateReachability(nodeId, res.isSuccess)
+        return res.map { Unit }
     }
 
     suspend fun applyPresetToBulb(nodeId: Long, preset: ColorPreset, transitionTenthsSec: Int = 4): Result<Unit> {
