@@ -161,7 +161,7 @@ class LuminaRepository(
         initialize()
         val res = matterClient.readBulbState(nodeId, current.endpointId)
         updateReachability(nodeId, res.isSuccess)
-        return res.map { Unit }
+        return res.map { }
     }
 
     suspend fun applyPresetToBulb(nodeId: Long, preset: ColorPreset, transitionTenthsSec: Int = 4): Result<Unit> {

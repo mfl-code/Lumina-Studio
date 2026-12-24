@@ -13,6 +13,7 @@ import android.content.Context
 import chip.devicecontroller.AttestationInfo
 import chip.devicecontroller.ChipClusters
 import chip.devicecontroller.ChipDeviceController
+import chip.devicecontroller.CommissionParameters
 import chip.devicecontroller.ControllerParams
 import chip.devicecontroller.DeviceAttestationDelegate
 import chip.devicecontroller.GetConnectedDeviceCallbackJni.GetConnectedDeviceCallback
@@ -278,12 +279,15 @@ class ChipMatterFabricClient(private val context: Context) : MatterFabricClient 
                         val wifiCredentials = NetworkCredentials.forWiFi(
                             NetworkCredentials.WiFiCredentials(wifiSsid, wifiPassphrase)
                         )
-                        controller.pairDevice(
+                        val commissionParams = CommissionParameters.Builder()
+                            .setNetworkCredentials(wifiCredentials)
+                            .build()
+                        controller.pairDeviceThroughBLE(
                             gatt,
                             connId,
                             nodeId,
                             payload.setupPinCode,
-                            wifiCredentials
+                            commissionParams
                         )
                     }
                 }
@@ -718,8 +722,8 @@ class ChipMatterFabricClient(private val context: Context) : MatterFabricClient 
         }
 
     override suspend fun unpairNode(nodeId: Long): Result<Unit> = runCatching {
-        deviceController?.unpairDevice(nodeId)
-        Unit
+        val controller = deviceController ?: return@runCatching
+        controller.unpairDevice(nodeId)
     }
 
     private suspend fun <T> withConnectedDevicePointer(

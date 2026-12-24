@@ -117,7 +117,7 @@ class BleCommissioningScanner(private val context: Context) {
             result.device?.let { discoveredDevices[address] = it }
 
             val name = runCatching { result.device?.name }.getOrNull()
-                ?: record?.deviceName
+                ?: record.deviceName
                 ?: "Matter Bulb"
 
             foundMatter[address] = DiscoveredBleDevice(
