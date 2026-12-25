@@ -31,6 +31,11 @@ data class TransportError(
     val message: String
 )
 
+data class StudioNotice(
+    val message: String,
+    val isError: Boolean = false
+)
+
 data class StudioUiState(
     val bulbs: List<CommissionedBulb> = emptyList(),
     val selectedNodeId: Long? = null,
@@ -47,7 +52,7 @@ data class StudioUiState(
     val savedWifiPassphrase: String = "",
     val pairingError: TransportError? = null,
     val bleScanError: TransportError? = null,
-    val toastMessage: String? = null
+    val notice: StudioNotice? = null
 ) {
     val selectedBulb: CommissionedBulb?
         get() = bulbs.firstOrNull { it.nodeId == selectedNodeId } ?: bulbs.firstOrNull()
@@ -68,8 +73,9 @@ class BulbStudioViewModel(
     private val isPairingFlow = MutableStateFlow(false)
     private val pairingErrorFlow = MutableStateFlow<TransportError?>(null)
     private val bleScanErrorFlow = MutableStateFlow<TransportError?>(null)
-    private val toastFlow = MutableStateFlow<String?>(null)
+    private val toastFlow = MutableStateFlow<StudioNotice?>(null)
     private val savedWifiFlow = MutableStateFlow(repository.getSavedWifiCredentials())
+    private val pendingRevertSnapshots = mutableMapOf<Long, CommissionedBulb>()
 
     private var bleScanJob: Job? = null
     private var mdnsScanJob: Job? = null
@@ -126,7 +132,7 @@ class BulbStudioViewModel(
             savedWifiPassphrase = extra.savedWifiPassphrase,
             pairingError = extra.pairingError,
             bleScanError = extra.bleScanError,
-            toastMessage = extra.toast
+            notice = extra.toast
         )
     }.stateIn(
         scope = viewModelScope,
@@ -177,11 +183,11 @@ class BulbStudioViewModel(
     }
 
     fun toggleBulbPower(nodeId: Long, targetOn: Boolean) {
+        val bulbName = uiState.value.bulbs.firstOrNull { it.nodeId == nodeId }?.name
         viewModelScope.launch {
             val res = repository.setBulbPower(nodeId, targetOn)
             res.exceptionOrNull()?.let { err ->
-                val (code, msg) = err.toErrorCodeAndMessage()
-                showToast("[$code] $msg")
+                showNotice(formatCommandError(bulbName, err), isError = true)
             }
         }
     }
@@ -190,59 +196,80 @@ class BulbStudioViewModel(
         viewModelScope.launch {
             val res = repository.setAllBulbsPower(targetOn)
             res.exceptionOrNull()?.let { err ->
-                val (code, msg) = err.toErrorCodeAndMessage()
-                showToast("[$code] $msg")
+                showNotice(formatCommandError(null, err, plural = true), isError = true)
             } ?: showToast(if (targetOn) "All bulbs powered on" else "All bulbs powered off")
         }
     }
 
     fun setBulbMode(nodeId: Long, mode: LightMode) {
+        val bulbName = uiState.value.bulbs.firstOrNull { it.nodeId == nodeId }?.name
         viewModelScope.launch {
             val res = repository.setBulbMode(nodeId, mode)
             res.exceptionOrNull()?.let { err ->
-                val (code, msg) = err.toErrorCodeAndMessage()
-                showToast("[$code] $msg")
+                showNotice(formatCommandError(bulbName, err), isError = true)
             }
         }
     }
 
     fun updateBrightness(nodeId: Long, brightness: Int, commitFinal: Boolean) {
+        captureRevertSnapshotIfNeeded(nodeId)
         viewModelScope.launch {
             repository.updateBulbBrightnessLocal(nodeId, brightness)
         }
-        dispatchThrottledMatter(commitFinal) {
+        dispatchThrottledMatter(nodeId, commitFinal) {
             repository.sendBulbBrightnessMatter(nodeId, brightness)
         }
     }
 
     fun updateHueAndSaturation(nodeId: Long, hue: Int, saturation: Int, commitFinal: Boolean) {
+        captureRevertSnapshotIfNeeded(nodeId)
         viewModelScope.launch {
             repository.updateBulbHueSatLocal(nodeId, hue, saturation)
         }
-        dispatchThrottledMatter(commitFinal) {
+        dispatchThrottledMatter(nodeId, commitFinal) {
             repository.sendBulbHueSatMatter(nodeId, hue, saturation)
         }
     }
 
     fun updateKelvin(nodeId: Long, kelvin: Int, commitFinal: Boolean) {
+        captureRevertSnapshotIfNeeded(nodeId)
         viewModelScope.launch {
             repository.updateBulbKelvinLocal(nodeId, kelvin)
         }
-        dispatchThrottledMatter(commitFinal) {
+        dispatchThrottledMatter(nodeId, commitFinal) {
             repository.sendBulbKelvinMatter(nodeId, kelvin)
         }
     }
 
-    private fun dispatchThrottledMatter(commitFinal: Boolean, block: suspend () -> Result<Unit>) {
+    private fun captureRevertSnapshotIfNeeded(nodeId: Long) {
+        if (pendingRevertSnapshots.containsKey(nodeId)) return
+        val bulb = uiState.value.bulbs.firstOrNull { it.nodeId == nodeId } ?: return
+        if (!bulb.isSimulated) {
+            pendingRevertSnapshots[nodeId] = bulb
+        }
+    }
+
+    private fun dispatchThrottledMatter(
+        nodeId: Long,
+        commitFinal: Boolean,
+        block: suspend () -> Result<Unit>
+    ) {
         val now = System.currentTimeMillis()
         if (commitFinal) {
             pendingMatterJob?.cancel()
             viewModelScope.launch {
                 lastMatterSendMs = System.currentTimeMillis()
                 val res = block()
-                res.exceptionOrNull()?.let { err ->
-                    val (code, msg) = err.toErrorCodeAndMessage()
-                    showToast("[$code] $msg")
+                val err = res.exceptionOrNull()
+                if (err == null) {
+                    pendingRevertSnapshots.remove(nodeId)
+                } else {
+                    val snapshot = pendingRevertSnapshots.remove(nodeId)
+                    if (snapshot != null) {
+                        repository.restoreBulbLightState(nodeId, snapshot, reachable = false)
+                    }
+                    val bulbName = snapshot?.name ?: uiState.value.bulbs.firstOrNull { it.nodeId == nodeId }?.name
+                    showNotice(formatCommandError(bulbName, err), isError = true)
                 }
             }
             return
@@ -260,12 +287,12 @@ class BulbStudioViewModel(
     }
 
     fun applyPresetToSelected(preset: ColorPreset) {
-        val nodeId = uiState.value.selectedBulb?.nodeId ?: return
+        val bulb = uiState.value.selectedBulb ?: return
+        val nodeId = bulb.nodeId
         viewModelScope.launch {
             val res = repository.applyPresetToBulb(nodeId, preset)
             res.exceptionOrNull()?.let { err ->
-                val (code, msg) = err.toErrorCodeAndMessage()
-                showToast("[$code] $msg")
+                showNotice(formatCommandError(bulb.name, err), isError = true)
             } ?: showToast("Applied ${preset.name}")
         }
     }
@@ -274,8 +301,7 @@ class BulbStudioViewModel(
         viewModelScope.launch {
             val res = repository.applyPresetToAllBulbs(preset)
             res.exceptionOrNull()?.let { err ->
-                val (code, msg) = err.toErrorCodeAndMessage()
-                showToast("[$code] $msg")
+                showNotice(formatCommandError(null, err, plural = true), isError = true)
             } ?: showToast("Applied ${preset.name} to all bulbs")
         }
     }
@@ -338,8 +364,7 @@ class BulbStudioViewModel(
         viewModelScope.launch {
             val res = repository.executeSchedule(schedule.id)
             res.exceptionOrNull()?.let { err ->
-                val (code, msg) = err.toErrorCodeAndMessage()
-                showToast("[$code] $msg")
+                showNotice(formatCommandError(null, err, plural = true), isError = true)
             } ?: showToast("Triggered \"${schedule.name}\"")
         }
     }
@@ -468,8 +493,32 @@ class BulbStudioViewModel(
         toastFlow.value = null
     }
 
+    private fun formatCommandError(
+        bulbName: String?,
+        error: Throwable,
+        plural: Boolean = false
+    ): String {
+        val (code, msg) = error.toErrorCodeAndMessage()
+        val isUnreachable = code == "ERR_MATTER_CASE_TIMEOUT" || code == "ERR_MATTER_CASE_UNREACHABLE"
+        return if (isUnreachable) {
+            if (plural) {
+                "Couldn't reach one or more bulbs. Check their power and Wi-Fi — their colors in the app are unchanged."
+            } else if (!bulbName.isNullOrBlank()) {
+                "Couldn't reach \"$bulbName\". Check that its power is on and it's on Wi-Fi — kept its current color."
+            } else {
+                "Couldn't reach this bulb. Check that its power is on and it's on Wi-Fi — kept its current color."
+            }
+        } else {
+            msg
+        }
+    }
+
     private fun showToast(message: String) {
-        toastFlow.value = message
+        toastFlow.value = StudioNotice(message = message, isError = false)
+    }
+
+    private fun showNotice(message: String, isError: Boolean) {
+        toastFlow.value = StudioNotice(message = message, isError = isError)
     }
 
     private fun startMdnsDiscovery() {
@@ -492,7 +541,7 @@ class BulbStudioViewModel(
         val pairing: Boolean,
         val pairingError: TransportError?,
         val bleScanError: TransportError?,
-        val toast: String?,
+        val toast: StudioNotice?,
         val savedWifi: Pair<String, String>
     )
 
@@ -507,7 +556,7 @@ class BulbStudioViewModel(
         val savedWifiPassphrase: String,
         val pairingError: TransportError?,
         val bleScanError: TransportError?,
-        val toast: String?
+        val toast: StudioNotice?
     )
 
     class Factory(

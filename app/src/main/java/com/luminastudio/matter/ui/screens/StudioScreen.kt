@@ -305,6 +305,31 @@ private fun ActiveBulbDialPanel(
             }
         }
 
+        if (!bulb.isReachable) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(LuminaColors.StatusOffline.copy(alpha = 0.12f))
+                    .border(1.dp, LuminaColors.StatusOffline.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = LuminaIcons.ErrorOutline,
+                    contentDescription = null,
+                    tint = LuminaColors.StatusOffline,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Couldn't reach this bulb. Check that its power is on and it's on Wi-Fi — its color in the app is unchanged.",
+                    color = LuminaColors.InkPrimary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
         LightDialControls(
             mode = bulb.mode,
             hue = bulb.hue,

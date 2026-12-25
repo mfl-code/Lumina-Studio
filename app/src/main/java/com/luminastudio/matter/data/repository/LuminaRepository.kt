@@ -61,10 +61,22 @@ class LuminaRepository(
     suspend fun setBulbPower(nodeId: Long, isOn: Boolean): Result<Unit> {
         val current = bulbDao.getByNodeId(nodeId)?.toDomain()
             ?: return Result.failure(IllegalArgumentException("Bulb not found"))
-        bulbDao.upsert(current.copy(isOn = isOn, lastUpdatedEpochMs = System.currentTimeMillis()).toEntity())
-        if (current.isSimulated) return Result.success(Unit)
+        if (current.isSimulated) {
+            bulbDao.upsert(current.copy(isOn = isOn, lastUpdatedEpochMs = System.currentTimeMillis()).toEntity())
+            return Result.success(Unit)
+        }
         val result = matterClient.setPower(nodeId, current.endpointId, isOn)
-        updateReachability(nodeId, result.isSuccess)
+        if (result.isSuccess) {
+            bulbDao.upsert(
+                current.copy(
+                    isOn = isOn,
+                    isReachable = true,
+                    lastUpdatedEpochMs = System.currentTimeMillis()
+                ).toEntity()
+            )
+        } else {
+            updateReachability(nodeId, false)
+        }
         return result
     }
 
@@ -145,13 +157,26 @@ class LuminaRepository(
 
     suspend fun setBulbMode(nodeId: Long, mode: LightMode): Result<Unit> {
         val current = bulbDao.getByNodeId(nodeId)?.toDomain() ?: return Result.success(Unit)
-        bulbDao.upsert(current.copy(mode = mode, isOn = true, lastUpdatedEpochMs = System.currentTimeMillis()).toEntity())
-        if (current.isSimulated) return Result.success(Unit)
+        if (current.isSimulated) {
+            bulbDao.upsert(current.copy(mode = mode, isOn = true, lastUpdatedEpochMs = System.currentTimeMillis()).toEntity())
+            return Result.success(Unit)
+        }
         val res = when (mode) {
             LightMode.RGB -> matterClient.setHueAndSaturation(nodeId, current.endpointId, current.hue, current.saturation)
             LightMode.KELVIN -> matterClient.setColorTemperature(nodeId, current.endpointId, current.kelvin)
         }
-        updateReachability(nodeId, res.isSuccess)
+        if (res.isSuccess) {
+            bulbDao.upsert(
+                current.copy(
+                    mode = mode,
+                    isOn = true,
+                    isReachable = true,
+                    lastUpdatedEpochMs = System.currentTimeMillis()
+                ).toEntity()
+            )
+        } else {
+            updateReachability(nodeId, false)
+        }
         return res
     }
 
@@ -164,6 +189,25 @@ class LuminaRepository(
         return res.map { }
     }
 
+    suspend fun restoreBulbLightState(
+        nodeId: Long,
+        snapshot: CommissionedBulb,
+        reachable: Boolean = false
+    ) {
+        val current = bulbDao.getByNodeId(nodeId)?.toDomain() ?: return
+        bulbDao.upsert(
+            current.copy(
+                isOn = snapshot.isOn,
+                mode = snapshot.mode,
+                hue = snapshot.hue,
+                saturation = snapshot.saturation,
+                kelvin = snapshot.kelvin,
+                brightness = snapshot.brightness,
+                isReachable = reachable
+            ).toEntity()
+        )
+    }
+
     suspend fun applyPresetToBulb(nodeId: Long, preset: ColorPreset, transitionTenthsSec: Int = 4): Result<Unit> {
         val current = bulbDao.getByNodeId(nodeId)?.toDomain()
             ?: return Result.failure(IllegalArgumentException("Bulb not found"))
@@ -174,10 +218,13 @@ class LuminaRepository(
             saturation = preset.saturation,
             kelvin = preset.kelvin,
             brightness = preset.brightness,
+            isReachable = true,
             lastUpdatedEpochMs = System.currentTimeMillis()
         )
-        bulbDao.upsert(updated.toEntity())
-        if (current.isSimulated) return Result.success(Unit)
+        if (current.isSimulated) {
+            bulbDao.upsert(updated.toEntity())
+            return Result.success(Unit)
+        }
 
         matterClient.setPower(nodeId, current.endpointId, true)
         matterClient.setBrightness(nodeId, current.endpointId, preset.brightness, transitionTenthsSec)
@@ -189,7 +236,11 @@ class LuminaRepository(
                 nodeId, current.endpointId, preset.kelvin, transitionTenthsSec
             )
         }
-        updateReachability(nodeId, colorRes.isSuccess)
+        if (colorRes.isSuccess) {
+            bulbDao.upsert(updated.toEntity())
+        } else {
+            updateReachability(nodeId, false)
+        }
         return colorRes
     }
 
@@ -326,10 +377,12 @@ class LuminaRepository(
                     saturation = schedule.saturation,
                     kelvin = schedule.kelvin,
                     brightness = schedule.brightness,
+                    isReachable = true,
                     lastUpdatedEpochMs = System.currentTimeMillis()
                 )
-                bulbDao.upsert(updated.toEntity())
-                if (!bulb.isSimulated) {
+                if (bulb.isSimulated) {
+                    bulbDao.upsert(updated.toEntity())
+                } else {
                     matterClient.setPower(bulb.nodeId, bulb.endpointId, true)
                     matterClient.setBrightness(
                         bulb.nodeId,
@@ -352,8 +405,12 @@ class LuminaRepository(
                             schedule.transitionTenthsSec
                         )
                     }
-                    updateReachability(bulb.nodeId, colorRes.isSuccess)
-                    if (colorRes.isFailure && firstErr == null) firstErr = colorRes.exceptionOrNull()
+                    if (colorRes.isSuccess) {
+                        bulbDao.upsert(updated.toEntity())
+                    } else {
+                        updateReachability(bulb.nodeId, false)
+                        if (firstErr == null) firstErr = colorRes.exceptionOrNull()
+                    }
                 }
             }
         }
